@@ -41,3 +41,49 @@ jobs:
         env:
           DATABASE_URL: postgresql://inventory:${{ env.POSTGRES_PASSWORD }}@127.0.0.1:5434/inventory
         run: uv run --locked python -m pytest -q
+  image_security:
+    name: Build and scan API image
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TRIVY_IMAGE: ghcr.io/aquasecurity/trivy:0.76.2
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build and save API image
+        run: |
+          mkdir -p "$RUNNER_TEMP/inventory-scan"
+          docker build --pull -t store-inventory-api:ci .
+          docker save -o "$RUNNER_TEMP/inventory-scan/inventory-api.tar" store-inventory-api:ci
+
+      - name: Report HIGH and CRITICAL vulnerabilities
+        run: |
+          docker run --rm \
+            -v "$RUNNER_TEMP/inventory-scan:/scan:ro" \
+            -v trivy-ci-cache:/cache \
+            "$TRIVY_IMAGE" image --cache-dir /cache \
+            --input /scan/inventory-api.tar \
+            --scanners vuln --severity HIGH,CRITICAL --format table
+
+      - name: Block CRITICAL vulnerabilities
+        run: |
+          docker run --rm \
+            -v "$RUNNER_TEMP/inventory-scan:/scan:ro" \
+            -v trivy-ci-cache:/cache \
+            "$TRIVY_IMAGE" image --cache-dir /cache \
+            --input /scan/inventory-api.tar \
+            --scanners vuln --severity CRITICAL --exit-code 1
+
+      - name: Block fixable HIGH vulnerabilities
+        run: |
+          docker run --rm \
+            -v "$RUNNER_TEMP/inventory-scan:/scan:ro" \
+            -v trivy-ci-cache:/cache \
+            "$TRIVY_IMAGE" image --cache-dir /cache \
+            --input /scan/inventory-api.tar \
+            --scanners vuln --severity HIGH --ignore-unfixed --exit-code 1
