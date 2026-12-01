@@ -87,3 +87,37 @@ jobs:
             "$TRIVY_IMAGE" image --cache-dir /cache \
             --input /scan/inventory-api.tar \
             --scanners vuln --severity HIGH --ignore-unfixed --exit-code 1
+
+      - name: Save scanned image for publishing
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: scanned-inventory-image
+          path: ${{ runner.temp }}/inventory-scan/inventory-api.tar
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+  publish:
+    name: Publish scanned image to GHCR
+    needs: image_security
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+
+    steps:
+      - name: Download scanned image
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: scanned-inventory-image
+          path: ${{ runner.temp }}/inventory-scan
+
+      - name: Push image to GHCR
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          docker load -i "$RUNNER_TEMP/inventory-scan/inventory-api.tar"
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:sha-${GITHUB_SHA}"
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker tag store-inventory-api:ci "$image"
+          docker push "$image"
