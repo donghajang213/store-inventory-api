@@ -1,0 +1,15 @@
+apiVersion: v1
+data:
+  init.sql: "BEGIN;\r\n\r\nCREATE TABLE stores (\r\n    store_id TEXT PRIMARY KEY,\r\n
+    \   name TEXT NOT NULL\r\n);\r\n\r\nCREATE TABLE products (\r\n    sku TEXT PRIMARY
+    KEY,\r\n    name TEXT NOT NULL\r\n);\r\n\r\nCREATE TABLE inventory (\r\n    store_id
+    TEXT REFERENCES stores (store_id),\r\n    sku TEXT REFERENCES products (sku),\r\n
+    \   quantity INTEGER NOT NULL CHECK (quantity >= 0),\r\n    PRIMARY KEY (store_id,
+    sku)\r\n);\r\n\r\nINSERT INTO stores (store_id, name)\r\nVALUES ('STORE001', '강남점');\r\n\r\nINSERT
+    INTO products (sku, name)\r\nVALUES\r\n    ('SKU001', '수분 크림'),\r\n    ('SKU002',
+    '선크림');\r\n\r\nINSERT INTO inventory (store_id, sku, quantity)\r\nVALUES\r\n    ('STORE001',
+    'SKU001', 12),\r\n    ('STORE001', 'SKU002', 0);\r\n\r\nCOMMIT;"
+kind: ConfigMap
+metadata:
+  name: inventory-db-init
+  namespace: default
