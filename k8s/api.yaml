@@ -1,3 +1,9 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: inventory-api
+---
+
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -12,6 +18,8 @@ spec:
       labels:
         app: inventory-api
     spec:
+      serviceAccountName: inventory-api
+      automountServiceAccountToken: false
       containers:
         - name: store-inventory-api
           image: ghcr.io/donghajang213/store-inventory-api@sha256:3dd70fc68aba9674c69b307ea9ece711f560b519b82ada572c582343dcdb592d
