@@ -1,10 +1,14 @@
 import os
 from typing import Annotated
-
+from prometheus_fastapi_instrumentator import Instrumentator
 import psycopg
 from fastapi import FastAPI, HTTPException, Path
 
 app = FastAPI()
+
+instrumentator = Instrumentator(excluded_handlers=[r"^/metrics$"])
+instrumentator.instrument(app)
+instrumentator.expose(app, endpoint="/metrics", include_in_schema=False)
 
 @app.get("/health")
 def health():
