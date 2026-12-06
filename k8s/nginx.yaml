@@ -23,7 +23,7 @@ data:
         location /stores/ {
             limit_req zone=inventory_per_ip burst=2 nodelay;
             limit_req_status 429;
-            proxy_pass http://inventory-api:8001;
+            proxy_pass http://inventory-api:8000;
         }
     }
 ---
@@ -41,7 +41,7 @@ spec:
       labels:
         app: inventory-nginx
       annotations:
-        inventory-nginx-config-revision: "rollback-drill-v1"
+        inventory-nginx-config-revision: "rate-limit-v1"
     spec:
       containers:
         - name: nginx
