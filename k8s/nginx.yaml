@@ -4,6 +4,7 @@ metadata:
   name: inventory-nginx-config
 data:
   default.conf: |
+    limit_req_zone $binary_remote_addr zone=inventory_per_ip:1m rate=2r/s;
     server {
         listen 80;
 
@@ -16,6 +17,12 @@ data:
         }
 
         location / {
+            proxy_pass http://inventory-api:8000;
+        }
+
+        location /stores/ {
+            limit_req zone=inventory_per_ip burst=2 nodelay;
+            limit_req_status 429;
             proxy_pass http://inventory-api:8000;
         }
     }
@@ -34,7 +41,7 @@ spec:
       labels:
         app: inventory-nginx
       annotations:
-        inventory-nginx-config-revision: "metrics-deny-v1"
+        inventory-nginx-config-revision: "rate-limit-v1"
     spec:
       containers:
         - name: nginx
