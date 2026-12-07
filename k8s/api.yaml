@@ -22,7 +22,7 @@ spec:
       automountServiceAccountToken: false
       containers:
         - name: store-inventory-api
-          image: ghcr.io/donghajang213/store-inventory-api@sha256:7b9bad566cdeedc0df39a2eaf8078eed188d8785229e36323210a88c6d48e2da
+          image: ghcr.io/donghajang213/store-inventory-api@sha256:81372b2f1c9aa9640d8aa92bff86f7418c2a7b05746c6e1c281b2e08cd0b3301
           ports:
             - containerPort: 8000
           env:
