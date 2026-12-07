@@ -1,8 +1,14 @@
 import os
+import secrets
+from hashlib import sha256
 from typing import Annotated
-from prometheus_fastapi_instrumentator import Instrumentator
+
 import psycopg
-from fastapi import FastAPI, HTTPException, Path
+from fastapi import Depends, FastAPI, HTTPException, Path, Response
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from prometheus_fastapi_instrumentator import Instrumentator
+from pwdlib import PasswordHash
+from pydantic import BaseModel, Field
 
 app = FastAPI()
 
@@ -31,4 +37,112 @@ def get_inventory(
 
     if row is None:
         raise HTTPException(status_code=404, detail="Inventory not found")
+    return {"store_id": store_id, "sku": sku, "quantity": row[0]}
+
+
+password_hasher = PasswordHash.recommended()
+dummy_password_hash = password_hasher.hash(secrets.token_urlsafe(32))
+SESSION_TTL_SECONDS = 30 * 60
+
+
+class StaffLogin(BaseModel):
+    username: str = Field(min_length=1, max_length=128)
+    password: str = Field(min_length=1, max_length=1024)
+
+
+@app.post("/staff/login")
+def staff_login(credentials: StaffLogin, response: Response):
+    with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
+        staff = conn.execute(
+            "SELECT staff_id, password_hash FROM staff_users WHERE username = %s",
+            (credentials.username,),
+        ).fetchone()
+
+        stored_hash = staff[1] if staff is not None else dummy_password_hash
+        password_ok = password_hasher.verify(credentials.password, stored_hash)
+
+        if staff is None or not password_ok:
+            raise HTTPException(
+                status_code=401,
+                detail="Invalid username or password",
+            )
+
+        token = secrets.token_urlsafe(32)
+        conn.execute(
+            """
+            INSERT INTO staff_sessions (token_hash, staff_id, expires_at)
+            VALUES (%s, %s, now() + %s * interval '1 second')
+            """,
+            (sha256(token.encode()).digest(), staff[0], SESSION_TTL_SECONDS),
+        )
+
+    response.headers["Cache-Control"] = "no-store"
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "expires_in": SESSION_TTL_SECONDS,
+    }
+
+
+staff_bearer = HTTPBearer(auto_error=False)
+
+
+class InventoryUpdate(BaseModel):
+    quantity: int = Field(strict=True, ge=0, le=2_147_483_647)
+
+
+@app.patch("/staff/stores/{store_id}/inventory/{sku}")
+def update_inventory(
+    store_id: Annotated[str, Path(pattern=r"^STORE[0-9]{3}$")],
+    sku: Annotated[str, Path(pattern=r"^SKU[0-9]{3}$")],
+    update: InventoryUpdate,
+    credentials: Annotated[
+        HTTPAuthorizationCredentials | None, Depends(staff_bearer)
+    ],
+):
+    unauthorized = HTTPException(
+        status_code=401,
+        detail="Valid staff session required",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+    if credentials is None:
+        raise unauthorized
+
+    token_hash = sha256(credentials.credentials.encode()).digest()
+
+    with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
+        session = conn.execute(
+            """
+            SELECT staff_id
+            FROM staff_sessions
+            WHERE token_hash = %s AND expires_at > now()
+            """,
+            (token_hash,),
+        ).fetchone()
+        if session is None:
+            raise unauthorized
+
+        access = conn.execute(
+            """
+            SELECT 1
+            FROM staff_store_access
+            WHERE staff_id = %s AND store_id = %s
+            """,
+            (session[0], store_id),
+        ).fetchone()
+        if access is None:
+            raise HTTPException(status_code=403, detail="Store access denied")
+
+        row = conn.execute(
+            """
+            UPDATE inventory
+            SET quantity = %s
+            WHERE store_id = %s AND sku = %s
+            RETURNING quantity
+            """,
+            (update.quantity, store_id, sku),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Inventory not found")
+
     return {"store_id": store_id, "sku": sku, "quantity": row[0]}
