@@ -103,6 +103,34 @@ def test_staff_can_update_only_assigned_store():
         updated = client.get(inventory_path)
         assert updated.status_code == 200
         assert updated.json()["quantity"] == new_quantity
+
+        large_quantity = new_quantity + 10
+
+        missing_password = client.patch(
+            f"/staff{inventory_path}",
+            headers=headers,
+            json={"quantity": large_quantity},
+        )
+        assert missing_password.status_code == 403
+
+        wrong_password = client.patch(
+            f"/staff{inventory_path}",
+            headers=headers,
+            json={
+                "quantity": large_quantity,
+                "reauth_password": f"{password}-wrong",
+            },
+        )
+        assert wrong_password.status_code == 403
+        assert client.get(inventory_path).json()["quantity"] == new_quantity
+
+        confirmed = client.patch(
+            f"/staff{inventory_path}",
+            headers=headers,
+            json={"quantity": large_quantity, "reauth_password": password},
+        )
+        assert confirmed.status_code == 200
+        assert client.get(inventory_path).json()["quantity"] == large_quantity
     finally:
         with psycopg.connect(database_url) as conn:
             if original_quantity is not None:

@@ -8,7 +8,7 @@ from fastapi import Depends, FastAPI, HTTPException, Path, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from prometheus_fastapi_instrumentator import Instrumentator
 from pwdlib import PasswordHash
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SecretStr
 
 app = FastAPI()
 
@@ -89,6 +89,7 @@ staff_bearer = HTTPBearer(auto_error=False)
 
 class InventoryUpdate(BaseModel):
     quantity: int = Field(strict=True, ge=0, le=2_147_483_647)
+    reauth_password: SecretStr | None = None
 
 
 @app.patch("/staff/stores/{store_id}/inventory/{sku}")
@@ -133,6 +134,37 @@ def update_inventory(
         if access is None:
             raise HTTPException(status_code=403, detail="Store access denied")
 
+        current = conn.execute(
+            """
+            SELECT quantity
+            FROM inventory
+            WHERE store_id = %s AND sku = %s
+            FOR UPDATE
+            """,
+            (store_id, sku),
+        ).fetchone()
+        if current is None:
+            raise HTTPException(status_code=404, detail="Inventory not found")
+
+        if abs(update.quantity - current[0]) >= 10:
+            supplied = update.reauth_password
+            password = supplied.get_secret_value() if supplied else ""
+
+            staff = conn.execute(
+                "SELECT password_hash FROM staff_users WHERE staff_id = %s",
+                (session[0],),
+            ).fetchone()
+
+            if (
+                not 1 <= len(password) <= 1024
+                or staff is None
+                or not password_hasher.verify(password, staff[0])
+            ):
+                raise HTTPException(
+                    status_code=403,
+                    detail="Password confirmation required for large inventory changes",
+                )
+
         row = conn.execute(
             """
             UPDATE inventory
@@ -142,7 +174,5 @@ def update_inventory(
             """,
             (update.quantity, store_id, sku),
         ).fetchone()
-        if row is None:
-            raise HTTPException(status_code=404, detail="Inventory not found")
 
     return {"store_id": store_id, "sku": sku, "quantity": row[0]}
