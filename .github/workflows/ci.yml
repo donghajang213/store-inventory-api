@@ -35,7 +35,11 @@ jobs:
         run: docker compose up --wait db
 
       - name: Initialize test database
-        run: docker compose exec -T db psql -U inventory -d inventory -v ON_ERROR_STOP=1 < init.sql
+        run: |
+          docker compose exec -T db psql -U inventory -d inventory -v ON_ERROR_STOP=1 < init.sql
+          for migration in migrations/*.sql; do
+            docker compose exec -T db psql -U inventory -d inventory -v ON_ERROR_STOP=1 < "$migration"
+          done
 
       - name: Run integration tests
         env:
