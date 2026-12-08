@@ -1,5 +1,6 @@
 import json
 import os
+import psycopg
 
 from confluent_kafka import Consumer, KafkaException
 
@@ -26,8 +27,20 @@ def main():
 
             event = json.loads(message.value())
             if event["previous_quantity"] > 0 and event["quantity"] == 0:
+                with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
+                    inserted = conn.execute(
+                        """
+                        INSERT INTO stockout_events (event_id, store_id, sku)
+                        VALUES (%s::uuid, %s, %s)
+                        ON CONFLICT (event_id) DO NOTHING
+                        RETURNING event_id
+                        """,
+                        (event["event_id"], event["store_id"], event["sku"]),
+                    ).fetchone()
+
+                status = "SOLD_OUT" if inserted else "DUPLICATE"
                 print(
-                    f"SOLD_OUT store={event['store_id']} sku={event['sku']} "
+                    f"{status} store={event['store_id']} sku={event['sku']} "
                     f"event_id={event['event_id']}",
                     flush=True,
                 )

@@ -10,6 +10,7 @@ from hashlib import sha256
 from typing import Annotated
 
 import psycopg
+from psycopg.types.json import Jsonb
 from fastapi import Depends, FastAPI, HTTPException, Path, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from prometheus_fastapi_instrumentator import Instrumentator
@@ -225,7 +226,22 @@ def update_inventory(
             (update.quantity, store_id, sku),
         ).fetchone()
 
-    if current[0] != row[0]:
-        publish_inventory_update(store_id, sku, current[0], row[0])
+        if current[0] != row[0]:
+            event_id = uuid4()
+            event = {
+                "event_id": str(event_id),
+                "event_type": "inventory.updated",
+                "store_id": store_id,
+                "sku": sku,
+                "previous_quantity": current[0],
+                "quantity": row[0],
+            }
+            conn.execute(
+                """
+                INSERT INTO inventory_outbox (event_id, payload)
+                VALUES (%s, %s)
+                """,
+                (event_id, Jsonb(event)),
+            )
 
     return {"store_id": store_id, "sku": sku, "quantity": row[0]}
