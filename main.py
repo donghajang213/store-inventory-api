@@ -1,5 +1,11 @@
 import os
 import secrets
+import json
+import logging
+from functools import lru_cache
+from uuid import uuid4
+
+from confluent_kafka import KafkaException, Producer
 from hashlib import sha256
 from typing import Annotated
 
@@ -91,6 +97,50 @@ class InventoryUpdate(BaseModel):
     quantity: int = Field(strict=True, ge=0, le=2_147_483_647)
     reauth_password: SecretStr | None = None
 
+logger = logging.getLogger(__name__)
+
+
+@lru_cache(maxsize=1)
+def get_inventory_producer(bootstrap_servers: str) -> Producer:
+    return Producer({
+        "bootstrap.servers": bootstrap_servers,
+        "message.timeout.ms": 2000,
+    })
+
+
+def publish_inventory_update(store_id, sku, previous_quantity, quantity):
+    bootstrap_servers = os.getenv("KAFKA_BOOTSTRAP_SERVERS")
+    if not bootstrap_servers:
+        return
+
+    event = {
+        "event_id": str(uuid4()),
+        "event_type": "inventory.updated",
+        "store_id": store_id,
+        "sku": sku,
+        "previous_quantity": previous_quantity,
+        "quantity": quantity,
+    }
+    delivered = False
+
+    def on_delivery(error, _message):
+        nonlocal delivered
+        delivered = error is None
+
+    try:
+        producer = get_inventory_producer(bootstrap_servers)
+        producer.produce(
+            "inventory.updated",
+            key=f"{store_id}:{sku}",
+            value=json.dumps(event).encode("utf-8"),
+            on_delivery=on_delivery,
+        )
+        producer.flush(3)
+        if not delivered:
+            logger.error("Kafka delivery unconfirmed for event %s", event["event_id"])
+    except (KafkaException, BufferError):
+        logger.exception("Kafka publish failed for event %s", event["event_id"])
+
 
 @app.patch("/staff/stores/{store_id}/inventory/{sku}")
 def update_inventory(
@@ -174,5 +224,8 @@ def update_inventory(
             """,
             (update.quantity, store_id, sku),
         ).fetchone()
+
+    if current[0] != row[0]:
+        publish_inventory_update(store_id, sku, current[0], row[0])
 
     return {"store_id": store_id, "sku": sku, "quantity": row[0]}
